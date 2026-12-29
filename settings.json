@@ -1,0 +1,7 @@
+{
+  "port": 8000,
+  "model_url": "http://localhost:11434/v1",
+  "model_name": "qwen3.5:9b",
+  "reasoning_effort": "none",
+  "time_limit_seconds": 180
+}

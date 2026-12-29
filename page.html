@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>File Transfer Checker</title>
+<style>
+:root{--bg:#f3f5f4;--card:#fff;--ink:#17211e;--soft:#5a6762;--line:#d9dfdc;
+--ok:#1d7048;--late:#8a5a00;--missing:#6a3fa0;--failed:#b3261e;--waiting:#5a6762;--unusual:#1f5f99}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,"Segoe UI",sans-serif}
+main{max-width:1080px;margin:0 auto;padding:28px 20px 60px}
+header{display:flex;flex-wrap:wrap;gap:16px;justify-content:space-between;align-items:end}
+h1{font-size:30px;line-height:1.15;margin:0;letter-spacing:-.02em}
+h2{font-size:19px;margin:34px 0 12px}
+p{margin:0}.soft{color:var(--soft)}
+button{font:inherit;font-size:14px;border:1px solid var(--line);background:var(--card);color:var(--ink);
+border-radius:6px;padding:7px 13px;cursor:pointer}
+button:hover{border-color:var(--ink)}
+button[aria-pressed=true]{background:var(--ink);color:#fff;border-color:var(--ink)}
+button:focus-visible{outline:3px solid #3b82c4;outline-offset:2px}
+.tools{display:flex;flex-wrap:wrap;gap:6px 18px}button:disabled{opacity:.6;cursor:default}.problem .by{opacity:1}
+.cases{display:flex;flex-wrap:wrap;gap:6px}
+.summary{background:var(--ink);color:#fff;border-radius:10px;padding:20px 22px;margin-top:22px}
+.summary p.main{font-size:19px;max-width:70ch}
+.by{font-size:13px;opacity:.8;margin-top:10px}
+.counts{display:flex;flex-wrap:wrap;gap:8px 26px;margin-top:16px}
+.counts b{font-size:24px;font-variant-numeric:tabular-nums;margin-right:6px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:18px 20px;margin-bottom:12px}
+.tag{display:inline-block;font-size:13px;font-weight:650;color:var(--c);border:1.5px solid var(--c);border-radius:4px;
+padding:0 7px;white-space:nowrap}
+.ok{--c:var(--ok)}.late{--c:var(--late)}.missing{--c:var(--missing)}.failed{--c:var(--failed)}.waiting{--c:var(--waiting)}.unusual{--c:var(--unusual)}
+.problem h3{font-size:17px;margin:8px 0 2px;overflow-wrap:anywhere}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-top:12px}
+.cols h4{font-size:13px;color:var(--soft);margin:0 0 2px;font-weight:600}
+.files{margin:8px 0 0;padding-left:20px;font-size:14px;overflow-wrap:anywhere}
+.source h3{font-size:16px;margin:0 0 6px;display:flex;justify-content:space-between;gap:10px}
+.source h3 span{font-weight:400;font-size:14px;color:var(--soft)}
+.row{display:grid;grid-template-columns:86px 1fr 250px 84px;gap:12px;align-items:center;border-top:1px solid var(--line);
+padding:7px 0;font-size:14px}
+.row>*{min-width:0;overflow-wrap:anywhere}
+.row button{padding:3px 9px;font-size:13px}
+@media(max-width:760px){.cols{grid-template-columns:1fr;gap:12px}.row{grid-template-columns:80px 1fr;gap:4px 12px}
+.row>:nth-child(3){grid-column:2}.row button{grid-column:2;justify-self:start}}
+</style>
+</head>
+<body><main>
+<header>
+  <div><h1>File Transfer Checker</h1><p class="soft" id="when">Loading…</p></div>
+  <div class="tools"><div class="cases" id="cases" role="group" aria-label="Demo case"></div>
+  <button id="push">Play the file push</button></div>
+</header>
+<section class="summary" aria-live="polite">
+  <p class="main" id="summary"></p><p class="by" id="by"></p>
+  <div class="counts" id="counts"></div>
+</section>
+<h2 id="ptitle">Problems</h2><div id="problems"></div>
+<h2>All sources</h2><div id="sources"></div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const names = {ok:"On time", late:"Late", missing:"Missing", failed:"Failed", unusual:"Unusual", waiting:"Not due yet"};
+let status = null, texts = {}, lost = false;
+
+function el(tag, cls, ...kids){           // text goes in as text, never as HTML
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  n.append(...kids.filter(k => k != null));
+  return n;
+}
+const label = p => p.reason === "EMPTY_FILE" ? "Failed: empty file" : names[p.status];
+const kb = n => `${Math.round(n / 1000)} KB`;
+const by = t => t.ai ? `Written by AI (${t.note})` : `Fixed text, not AI. ${t.note}`;
+
+function detail(f){
+  if (f.status === "waiting") return `Due ${f.due}`;
+  if (f.status === "missing") return `Due ${f.due}, not arrived`;
+  if (f.status === "late") return `Due ${f.due}, came ${f.arrived} (${f.minutes_late} min late)`;
+  if (f.reason === "EMPTY_FILE") return `Came ${f.arrived} with 0 bytes`;
+  if (f.reason === "UNUSUAL_SIZE") return `Came ${f.arrived} with ${kb(f.size_bytes)}, usually about ${kb(f.usual_size_bytes)}`;
+  if (f.reason === "UNUSUAL_TIME") return `Due ${f.due}, came ${f.arrived}, usually about ${f.usual_arrival}`;
+  if (f.status === "failed") return `Failed at ${f.arrived}`;
+  return `Due ${f.due}, came ${f.arrived}`;
+}
+
+function draw(){
+  const s = status, day = texts.summary;
+  lost = false;
+  $("when").textContent = `${s.day}, checked at ${s.check_time} (demo clock)`;
+  for (const b of $("cases").children) b.setAttribute("aria-pressed", b.dataset.name === s.scenario);
+  $("push").textContent = s.pushing ? "Pushing files…" : "Play the file push";
+  $("push").disabled = s.pushing;
+  $("summary").textContent = s.pushing ? "Files are arriving. The summary comes when the push is done."
+    : day ? day.summary : "Writing the summary of the day…";
+  $("by").textContent = day ? by(day) : "";
+  $("counts").replaceChildren(...Object.keys(names).map(k => el("span", "", el("b", "", String(s.counts[k])), names[k])));
+
+  $("ptitle").textContent = s.problems.length ? `Problems (${s.problems.length})` : "No problems";
+  $("problems").replaceChildren(...s.problems.map(p => {
+    const text = texts[p.id], f = p.files[0], wait = s.pushing ? "Comes when the push is done." : "Asking the AI…";
+    const jobs = [...new Set(p.files.map(x => x.next_job))].join(", ");
+    const card = el("article", "card problem", el("span", `tag ${p.status}`, label(p)),
+      el("h3", "", p.grouped ? `${p.files.length} of ${p.files_expected_from_source} files from ${p.source}: one common problem` : f.file),
+      el("p", "soft", p.grouped ? `Next jobs at risk: ${jobs}` : `${p.source}. ${detail(f)}. Next job at risk: ${jobs}`));
+    if (f.error_message) card.append(el("p", "soft", `Error: ${f.error_message}`));
+    if (p.grouped) card.append(el("ul", "files", ...p.files.map(x => el("li", "", `${x.file} (${detail(x)})`))));
+    card.append(el("div", "cols",
+      el("div", "", el("h4", "", "Likely reason"), el("p", "", text ? text.explanation : wait)),
+      el("div", "", el("h4", "", "Check first"), el("p", "", text ? text.next_step : "…"))));
+    if (text) card.append(el("p", "soft by", by(text)));
+    return card;
+  }), ...(s.unexpected.length ? [el("div", "card", el("h3", "", "Files nobody expected"),
+      el("p", "soft", s.unexpected.map(u => u.file).join(", ")))] : []));
+
+  $("sources").replaceChildren(...s.sources.map(src => el("section", "card source",
+    el("h3", "", src.name, el("span", "", src.problem_count ? `${src.problem_count} of ${src.files.length} files with a problem` : "No problems")),
+    ...src.files.map(f => {
+      let btn = el("span");
+      if (f.arrived){
+        btn = el("button", "", "Remove");
+        btn.setAttribute("aria-label", `Remove ${f.file} from the fake records`);
+        btn.onclick = () => post("/api/remove", {file: f.file});
+      }
+      return el("div", "row", el("span", "", el("span", `tag ${f.status}`, f.status === "waiting" ? "Waiting" : names[f.status])),
+        el("span", "", f.file), el("span", "soft", detail(f)), btn);
+    }))));
+}
+
+async function getJson(url, options){
+  const r = await fetch(url, options), body = await r.json();
+  if (!r.ok) throw new Error(body.error || r.status);
+  return body;
+}
+async function show(next){
+  if (status && next.version === status.version){ if (lost) draw(); return; }
+  status = next; texts = {}; draw();
+  if (next.pushing) return;
+  for (const item of [...next.problems.map(p => p.id), "summary"]){
+    const got = await getJson(`/api/explain?version=${next.version}&item=${encodeURIComponent(item)}`);
+    if (got.stale || status !== next) return;   // the records changed, so a newer call is at work
+    texts[item] = got; draw();
+  }
+}
+const refresh = () => getJson("/api/status").then(show).catch(fail);
+function fail(e){ lost = true; $("when").textContent = `Could not reach the checker: ${e.message}. Is server.py running?`; }
+const post = (url, body) => getJson(url, {method:"POST", headers:{"Content-Type":"application/json"},
+  body:JSON.stringify(body)}).then(show).catch(fail);
+
+for (const [name, text] of [["normal","Normal day"],["easy","Easy"],["medium","Medium"],["hard","Hard"],["unusual","Unusual"]]){
+  const b = el("button", "", text); b.dataset.name = name;
+  b.onclick = () => post("/api/scenario", {name}); $("cases").append(b);
+}
+$("push").onclick = () => post("/api/push", {name: status.scenario});
+refresh();
+setInterval(refresh, 700);   // shows files as they arrive
+</script>
+</body></html>

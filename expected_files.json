@@ -1,0 +1,25 @@
+{
+  "sources": [
+    {"id": "payroll", "name": "Payroll", "files": [
+      {"name": "payroll_employees_{date}.csv", "due": "06:00", "grace_minutes": 15, "next_job": "Salary run"},
+      {"name": "payroll_hours_{date}.csv", "due": "06:15", "grace_minutes": 15, "next_job": "Salary run"}]},
+    {"id": "bank", "name": "Bank", "files": [
+      {"name": "bank_statement_{date}.xml", "due": "07:00", "grace_minutes": 10, "next_job": "Payment matching"},
+      {"name": "bank_fx_rates_{date}.csv", "due": "07:30", "grace_minutes": 10, "next_job": "Currency update"}]},
+    {"id": "warehouse", "name": "Warehouse", "files": [
+      {"name": "wh_orders_{date}.csv", "due": "08:00", "grace_minutes": 15, "next_job": "Delivery planning"},
+      {"name": "wh_picks_{date}.csv", "due": "08:05", "grace_minutes": 15, "next_job": "Delivery planning"},
+      {"name": "wh_shipments_{date}.csv", "due": "08:10", "grace_minutes": 15, "next_job": "Customer tracking"},
+      {"name": "wh_returns_{date}.csv", "due": "08:15", "grace_minutes": 15, "next_job": "Refunds"},
+      {"name": "wh_pallets_{date}.csv", "due": "08:20", "grace_minutes": 15, "next_job": "Truck loading"}]},
+    {"id": "inventory", "name": "Inventory", "files": [
+      {"name": "inventory_stock_{date}.csv", "due": "07:45", "grace_minutes": 15, "next_job": "Reorder check"},
+      {"name": "inventory_prices_{date}.csv", "due": "08:30", "grace_minutes": 15, "next_job": "Price update"}]},
+    {"id": "webshop", "name": "Web shop", "files": [
+      {"name": "webshop_orders_{date}.json", "due": "09:00", "grace_minutes": 10, "next_job": "Order import"},
+      {"name": "webshop_customers_{date}.json", "due": "09:15", "grace_minutes": 10, "next_job": "Customer sync"}]},
+    {"id": "hr", "name": "HR", "files": [
+      {"name": "hr_absences_{date}.csv", "due": "09:30", "grace_minutes": 20, "next_job": "Shift planning"},
+      {"name": "hr_new_starters_{date}.csv", "due": "18:00", "grace_minutes": 20, "next_job": "Account creation"}]}
+  ]
+}

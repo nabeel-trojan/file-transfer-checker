@@ -1,0 +1,13 @@
+# Recreated by server.py, generate_records.py and push_demo.py
+data/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Editor and system files
+.idea/
+.vscode/
+.DS_Store
