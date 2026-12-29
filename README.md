@@ -1,5 +1,7 @@
 # File Transfer Checker
 
+> On this branch the new version is in [tracker/](tracker/README.md), with Elastic and learned patterns. The files in this folder are the earlier version, which is also on `develop`.
+
 Compares expected files with the files that arrived. Marks late, missing, failed and unusual files,
 raises them on a status page, and uses a local AI model to explain the likely reason and what to check first.
 All data is fake. Nothing leaves the machine.

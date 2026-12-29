@@ -27,6 +27,7 @@ class Monitor:
         self.rules, self.learned_for, self.rep = [], None, None
         self.open, self.alerts, self.alert_day = {}, [], None
         self.ai_error, self.ai_wake, self.prepare = None, threading.Event(), []
+        self.changing = False  # True while a demo day plays: a day summary would be out of date before it is written
         self.cache_file = HERE / "output" / "ai_cache.json"
         try:
             self.cache = json.loads(self.cache_file.read_text(encoding="utf-8"))
@@ -98,7 +99,7 @@ class Monitor:
         with self.lock:
             for rep in ([self.rep] if self.rep else []) + self.prepare:  # what is on the page goes first
                 for item, prompt, fields in tasks(rep):
-                    if cache_key(self.cfg, prompt) not in self.cache:
+                    if cache_key(self.cfg, prompt) not in self.cache and not (item == "_summary" and rep is self.rep and self.changing):
                         return prompt, fields
 
     def explain_forever(self):

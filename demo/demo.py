@@ -80,6 +80,7 @@ class Demo:
     def begin(self, name, playing):
         self.run += 1
         self.name, self.playing, self.removed = name, playing, set()
+        self.monitor.changing = playing
         self.clear_today()
         self.monitor.reset_alerts()
 
@@ -116,7 +117,8 @@ class Demo:
         finally:
             with self.lock:
                 if mine == self.run:
-                    self.playing = False
+                    self.playing = self.monitor.changing = False
+            self.monitor.ai_wake.set()
 
     def remove(self, file):
         with self.lock:
