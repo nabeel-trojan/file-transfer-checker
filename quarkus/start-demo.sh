@@ -3,6 +3,10 @@
 # Elastic (Docker) and Ollama must be able to run on this computer. Nothing is installed.
 set -e
 cd "$(dirname "$0")"
+if lsof -nP -iTCP:8090 -sTCP:LISTEN >/dev/null 2>&1; then
+  echo "Already running: http://localhost:8090. To stop it: pkill -f quarkus-run.jar"
+  exit 0
+fi
 docker compose -f ../docker-compose.yml up -d
 JAR=target/quarkus-app/quarkus-run.jar
 # Build again only if the code is newer than the last build
