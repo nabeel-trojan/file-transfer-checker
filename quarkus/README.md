@@ -22,6 +22,7 @@ It uses its own port and Elastic index, so it can run next to the Python demo on
 | `tracker/Explainer` | Asks Ollama, with standard texts as fallback |
 | `tracker/Monitor` | Checks every minute, sends alerts, keeps AI texts |
 | `tracker/Page`, `index.html` | The simple page |
+| `chat/`, `chat.html` | Trakkii Chat Agent: general questions to Ollama. It cannot see the tracker's data |
 | `demo/` | Fake events and the demo buttons. The tracker never uses it, and a test checks that |
 
 For a React page, use `GET /api/report`: files, problems, texts and learned limits as JSON.
