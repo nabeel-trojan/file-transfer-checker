@@ -14,6 +14,7 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 
 /**
@@ -56,10 +57,25 @@ public class Explainer {
         }
     }
 
+    private final AtomicInteger chats = new AtomicInteger();
+
     static final String SUMMARY = "_summary";
 
     public Explainer(TrackerConfig cfg) {
         this.cfg = cfg.ollama();
+    }
+
+    /** While a person waits for a chat answer, the tracker starts no new AI text. One that is already being written is finished. */
+    public void chatStarts() {
+        chats.incrementAndGet();
+    }
+
+    public void chatEnds() {
+        chats.decrementAndGet();
+    }
+
+    boolean chatting() {
+        return chats.get() > 0;
     }
 
     /** One Ollama call that must return JSON with these text fields. IOException means the server is off, the model is missing or it took too long. */

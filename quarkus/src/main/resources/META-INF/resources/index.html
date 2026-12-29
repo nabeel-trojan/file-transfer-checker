@@ -17,12 +17,13 @@ header p{margin:0 0 6px;max-width:64ch}.big{font-size:18px}.small{font-size:14px
 .row{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,2fr) 92px;gap:16px;align-items:center;border-top:1px solid var(--line);padding:11px 0}.row b{overflow-wrap:anywhere}
 .pipe{display:grid;grid-template-columns:repeat(3,1fr);gap:3px}.pipe span{padding:6px 9px;font-size:14px;line-height:1.25}.pipe .pending{outline:1px dashed var(--line);outline-offset:-1px;color:var(--dim)}
 footer{padding:26px 0 44px}@media(max-width:680px){.prob{grid-template-columns:1fr}.row{grid-template-columns:minmax(0,1fr) auto;gap:8px}.pipe{grid-column:1/-1;grid-row:2}}
-[hidden]{display:none!important}</style></head><body>
+[hidden]{display:none!important}.chat{position:fixed;right:18px;bottom:18px;background:#140500;color:#fff;border:2px solid #ff4a1c;padding:10px 16px;font-weight:700;text-decoration:none}</style></head><body>
 <div class=demo id=demo hidden><div class=w><b>Demo, fake data:</b><span id=cases></span>
 <button id=play>Play the day live</button><select id=file aria-label="File to remove"></select><button id=remove>Remove this file</button><span id=msg role=status></span></div></div>
 <p class=warn id=stop hidden>This page has stopped updating. Check that the tracker is running.</p>
 <div id=day><p class=w>Starting...</p></div><main class=w id=learned></main>
 <footer class="w dim">Rules and learned limits decide every status. The AI only explains it.</footer>
+<a class=chat href="/chat.html">Ask Trakkii</a>
 <script>
 const $=id=>document.getElementById(id);let last={},busy=false,ok=Date.now(),demo=true;
 function put(id,html){if(last[id]!==html){last[id]=html;$(id).innerHTML=html}}

@@ -246,6 +246,10 @@ public class Monitor {
                     }
                     continue;
                 }
+                if (explainer.chatting()) {
+                    Thread.sleep(300);
+                    continue;
+                }
                 String key = explainer.cacheKey(task);
                 Map<String, String> answer;
                 try {
