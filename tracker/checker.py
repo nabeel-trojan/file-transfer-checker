@@ -1,16 +1,19 @@
-"""The rules. No AI here: the same evidence always gives the same status.
+"""The rules. No AI here: the same events always give the same status.
 
-Each file goes through fetch -> process -> push. We report the FIRST stage that broke.
-Statuses: on_time, late, missing, failed, waiting (still has time), unknown (evidence unavailable).
+Each file goes through pull -> process -> deliver and is followed by its UUID. We report the FIRST stage that broke.
+The limits are learned from past events (learn_patterns.py), not typed in.
+Statuses: on_time, late, missing, failed, waiting (still has time), unknown (no events to judge by).
 """
 import re
-from datetime import datetime, timedelta, timezone
+from collections import defaultdict
+from datetime import datetime, timedelta
+from learn_patterns import file_type, first_ok, journeys, name_date
 
 PROBLEMS = ("missing", "failed", "late", "unknown")
-
-
-def parse(t):
-    return datetime.fromisoformat(t.replace("Z", "+00:00"))
+STAGES = ("pull", "process", "deliver")
+GROUP_SIZE = 3  # this many files with the same problem become one problem with a common cause
+# When a whole service stops, some files are "not started" and one may be "not finished". Both mean the same.
+SERVICE_CAUSES = {"process_stuck": "processor_down", "process_not_started": "processor_down", "deliver_not_started": "delivery_down", "deliver_stuck": "delivery_down"}
 
 
 def error_cause(msg, default):
@@ -24,140 +27,193 @@ def error_cause(msg, default):
     return default
 
 
-def check_day(cfg, day, now, s3, logs):
-    """s3 and logs may be None if that system could not be read."""
-    tz = timezone(timedelta(hours=cfg["utc_offset_hours"]))
-    # Ignore anything after `now`, so a past moment can be replayed.
-    objs = {o["key"]: o for o in s3 or [] if parse(o["last_modified"]) <= now}
-    logs_now = sorted((l for l in logs or [] if parse(l["@timestamp"]) <= now), key=lambda l: parse(l["@timestamp"]))
-    newest = parse(logs_now[-1]["@timestamp"]) if logs_now else None
-    logs_ok = newest is not None and now - newest <= timedelta(minutes=cfg["log_max_age_min"])
-    by = {}
-    for l in logs_now:
-        if l.get("file"):
-            by.setdefault((l["stage"], l["file"]), []).append(l)
-    results, used = [], set()
-    for f in cfg["files"]:
-        if day.weekday() in f["days"]:
-            r = check_file(f, day, now, tz, objs, by, s3 is not None, logs_ok)
-            used.add("inbound/" + r["file"])
-            results.append(r)
-    extra = [k for k, o in objs.items() if k.startswith("inbound/") and k not in used
-             and parse(o["last_modified"]).astimezone(tz).date() == day]
-    return {"day": str(day), "now": now.astimezone(tz).isoformat(), "s3_ok": s3 is not None,
-            "logs_ok": logs_ok, "files": results, "unexpected": sorted(extra)}
+def check_day(cfg, rules, day, now, events):
+    """events is None if Elastic could not be read."""
+    seen = [e for e in events or [] if e["t"] <= now]  # ignore anything after `now`, so a past moment can be replayed
+    by_type, unexpected = defaultdict(list), []
+    known = {(r["source"], r["type"]) for r in rules}
+    for uid, es in journeys(seen).items():
+        pull = next((e for e in es if e["stage"] == "pull"), None)
+        if pull and (pull["source"], file_type(pull["file"])) in known:
+            by_type[(pull["source"], file_type(pull["file"]))].append((uid, es))
+        elif pull:
+            unexpected.append(pull["file"])
+    files = []
+    for r in rules:
+        found = by_type[(r["source"], r["type"])]
+        files += [check_file(cfg, r, day, now, uid, es) for uid, es in found]
+        if r["ready"] and day.weekday() in r["days"]:
+            files += [absent(cfg, r, day, now, events is not None) for _ in range(r["files_per_day"] - len(found))]
+    no_events(files, seen, now)
+    for f in files:
+        same = [x for x in files if x["source"] == f["source"] and x is not f]
+        if f["cause"] == "never_arrived" and same:
+            ok = [x["file"] for x in same if x["stages"]["pull"]["state"] in ("ok", "late")]
+            f["evidence"].append(f"Other files from {f['source']} did arrive today: {', '.join(ok[:3])}" if ok
+                                 else f"No other file from {f['source']} has arrived today either")
+    return {"day": str(day), "now": now.isoformat(), "elastic_ok": events is not None, "files": files,
+            "problems": group(files), "unexpected": sorted(unexpected)}
 
 
-def check_file(f, day, now, tz, objs, by, s3_ok, logs_ok):
-    d = f"{day:%Y%m%d}"
-    name = f["input"].replace("{date}", d)
-    h, m = map(int, f["due"].split(":"))
-    due = datetime(day.year, day.month, day.day, h, m, tzinfo=tz)
-    deadline = due + timedelta(minutes=f["grace_min"])
-    local = lambda t: f"{t.astimezone(tz):%H:%M}"
-    r = {"id": f["id"], "file": name, "source": f["source"], "owner": f["owner"], "destination": f["destination"],
-         "due": f["due"], "status": "waiting", "stage": None, "cause": None, "evidence": [],
-         "stages": {s: {"state": "pending", "time": None} for s in ("fetch", "process", "push")}}
+def blank(cfg, r, day):
+    on = day - timedelta(days=r["date_shift"])
+    name = r["type"].replace("{date}", f"{on:%Y%m%d}").replace("{date-}", str(on)).replace("{seq}", "#")
+    return {"file": name, "uuid": None, "source": r["source"], "owner": cfg["owners"].get(r["source"], r["source"] + " team"),
+            "destination": r["destination"], "type": r["type"], "usual": r["usual_arrival"], "expected_by": r["expected_by"],
+            "learning": not r["ready"], "status": "waiting", "stage": None, "cause": None, "evidence": [],
+            "stages": {s: {"state": "pending", "time": None} for s in STAGES}}
+
+
+def end(f, status, stage, cause, *evidence):
+    f.update(status=status, stage=stage, cause=cause)
+    f["evidence"] += evidence
+    f["stages"][stage]["state"] = status
+    return f
+
+
+def deadline_of(r, day, now):
+    h, m = map(int, r["alert_after"].split(":"))
+    return datetime(day.year, day.month, day.day, h, m, tzinfo=now.tzinfo)
+
+
+def absent(cfg, r, day, now, elastic_ok):
+    f = blank(cfg, r, day)
+    if not elastic_ok:
+        return end(f, "unknown", "pull", "elastic_unreadable", "Elastic could not be read")
+    if now <= deadline_of(r, day, now):
+        return f
+    f["overdue_since"] = deadline_of(r, day, now)
+    return end(f, "missing", "pull", "never_arrived",
+               f"No event for this file today. It usually comes at {r['usual_arrival']} and is almost always here by {r['expected_by']}")
+
+
+def no_events(files, seen, now):
+    """If nothing at all has come in since several sources became overdue, the events are the problem, not the files."""
+    last = max((e["t"] for e in seen), default=None)
+    quiet = [f for f in files if f.get("overdue_since") and (last is None or f["overdue_since"] > last)]
+    if len(quiet) >= GROUP_SIZE and len({f["source"] for f in quiet}) > 1:
+        for f in quiet:
+            f["evidence"] = []
+            end(f, "unknown", "pull", "no_events", "No events from any source have reached Elastic since "
+                + (f"{last.astimezone(now.tzinfo):%H:%M}" if last else "the start of the day"))
+    for f in files:
+        f.pop("overdue_since", None)
+
+
+def check_file(cfg, r, day, now, uid, es):
+    f = blank(cfg, r, day)
+    local = lambda t: f"{t.astimezone(now.tzinfo):%H:%M}"
+    pulls = [e for e in es if e["stage"] == "pull"]
+    f.update(uuid=uid, file=pulls[0]["file"])
+    deadline = deadline_of(r, day, now)
     late = None  # (stage, cause) of the first slow stage
 
-    def done(stage, t):
-        r["stages"][stage] = {"state": "ok", "time": local(t)}
-
-    def end(status, stage, cause, *evidence):
-        # Without fresh logs we cannot tell a real fault from delayed evidence.
-        if not logs_ok and status in ("missing", "failed"):
-            status, cause = "unknown", "logs_stale"
-        r.update(status=status, stage=stage, cause=cause)
-        r["evidence"] += [e for e in evidence if e]
-        r["stages"][stage]["state"] = {"waiting": "pending"}.get(status, status)
-        return r
-
-    def running(stage):
-        """Stage still has time. If an earlier stage was already late, keep saying so."""
-        r["stages"][stage]["state"] = "pending"
+    def running():
+        """The next stage still has time. If an earlier stage was late, keep saying so."""
         if late:
-            r["stages"][late[0]]["state"] = "late"
-            r.update(status="late", stage=late[0], cause=late[1])
-        return r
+            f.update(status="late", stage=late[0], cause=late[1])
+        return f
 
-    if not s3_ok:
-        return end("unknown", "fetch", "s3_unreadable", "S3 listing could not be read")
+    def done(stage, t):
+        f["stages"][stage] = {"state": "ok", "time": local(t)}
 
-    # 1. FETCH
-    obj = objs.get("inbound/" + name)
-    fl = by.get(("fetch", name), [])
-    if not obj:
-        if now <= deadline:
-            return running("fetch")
-        errs = [l for l in fl if l["event"] == "error"]
-        pat = re.compile("inbound/" + re.escape(f["input"]).replace(re.escape("{date}"), r"\d{8}") + "$")
-        wrong = [k for k, o in objs.items() if pat.match(k) and parse(o["last_modified"]).astimezone(tz).date() == day]
-        ev = [f"Not in S3 at {local(now)}; it was due at {f['due']}"]
-        if wrong:
-            return end("missing", "fetch", "wrong_date", *ev, f"Today's delivery has another date: {wrong[0].split('/')[-1]}")
-        if not errs:
-            return end("missing", "fetch", "job_not_run", *ev, "No fetch log for this file today")
-        cause = error_cause(errs[-1]["message"], "fetch_error")
-        return end("missing" if cause == "source_not_ready" else "failed", "fetch", cause, *ev,
-                   f"{len(errs)} fetch error(s), last at {local(parse(errs[-1]['@timestamp']))}: {errs[-1]['message']}")
-    t = parse(obj["last_modified"])
-    done("fetch", t)
-    if obj["size"] < f["min_kb"] * 1024:
-        return end("failed", "fetch", "too_small", f"Size is {obj['size'] / 1024:.0f} KB; normal minimum is {f['min_kb']} KB")
-    if t > deadline:
-        late = ("fetch", "arrived_late")
-        r["evidence"].append(f"Arrived at {local(t)}; it was due at {f['due']} ({f['grace_min']} min allowed)")
-
-    # 2. PROCESS (any success wins, so a retry that worked is not reported)
-    pl = by.get(("process", name), [])
-    ok = next((l for l in pl if l["event"] == "success"), None)
-    limit = t + timedelta(minutes=f["process_max_min"])
+    # 1. PULL (any success wins, so a retry that worked is not a problem)
+    ok = first_ok(es, "pull")
     if not ok:
-        if pl and pl[-1]["event"] == "error":
-            return end("failed", "process", "process_error", f"Processor error at {local(parse(pl[-1]['@timestamp']))}: {pl[-1]['message']}")
-        if now <= limit:
-            return running("process")
-        if pl:
-            return end("failed", "process", "process_stuck", f"Started at {local(parse(pl[-1]['@timestamp']))} and has not finished; normal limit is {f['process_max_min']} min")
-        return end("failed", "process", "process_not_started", f"In S3 since {local(t)}, but there is no processor log")
-    t = parse(ok["@timestamp"])
-    done("process", t)
-    if t > limit and not late:
-        late = ("process", "process_slow")
-        r["evidence"].append(f"Processing finished at {local(t)}; normal limit was {local(limit)}")
-    outs = [o.replace("{date}", d) for o in f["outputs"]]
-    gone = [o for o in outs if "outbound/" + o not in objs]
-    if gone and now - t < timedelta(minutes=1):  # S3 and log clocks can differ slightly
-        return running("process")
-    if gone:
-        return end("failed", "process", "output_missing", f"{len(outs) - len(gone)} of {len(outs)} output files are in S3. Not found: {', '.join(gone)}")
+        if now <= deadline and not f["learning"]:
+            return f  # a retry may still work
+        cause = error_cause(pulls[-1]["message"], "pull_error")
+        return end(f, "missing" if cause == "source_not_ready" else "failed", "pull", cause,
+                   f"{len(pulls)} failed tries, last at {local(pulls[-1]['t'])}: {pulls[-1]['message']}")
+    t = ok["t"]
+    done("pull", t)
+    named = name_date(ok["file"])
+    if named and (day - named).days != r["date_shift"] and not f["learning"]:
+        return end(f, "missing", "pull", "wrong_date", f"The file that came at {local(t)} has the date {named} in its name")
+    if ok["bytes"] == 0:
+        return end(f, "failed", "pull", "empty", f"Arrived at {local(t)} with 0 bytes. Its usual size is {r['usual_kb']} KB")
+    if ok["bytes"] is not None and ok["bytes"] < r["min_kb"] * 1024 and not f["learning"]:
+        return end(f, "failed", "pull", "too_small", f"Size is {ok['bytes'] / 1024:.0f} KB. Its usual size is {r['usual_kb']} KB")
+    if t > deadline and not f["learning"]:
+        late = ("pull", "arrived_late")
+        f["stages"]["pull"]["state"] = "late"
+        f["evidence"].append(f"Arrived at {local(t)}. It usually comes at {r['usual_arrival']} and is almost always here by {r['expected_by']}")
 
-    # 3. PUSH (every output must arrive in full)
-    limit, last, pending = t + timedelta(minutes=f["push_max_min"]), t, False
-    for o in outs:
-        size, ul = objs["outbound/" + o]["size"], by.get(("push", o), [])
-        wins = [l for l in ul if l["event"] == "success"]
-        good = next((l for l in wins if l.get("bytes") == size), None)
-        if good:
-            last = max(last, parse(good["@timestamp"]))
-        elif wins:
-            return end("failed", "push", "size_mismatch", f"{o}: sent {wins[-1].get('bytes')} of {size} bytes")
-        elif ul and ul[-1]["event"] == "error":
-            return end("failed", "push", error_cause(ul[-1]["message"], "push_error"), f"{o}: {ul[-1]['message']} at {local(parse(ul[-1]['@timestamp']))}")
-        elif now > limit:
-            return end("failed", "push", "push_not_started", f"{o} is ready in S3 since {local(t)}, but there is no push log")
-        else:
-            pending = True
-    if pending:
-        return running("push")
-    done("push", last)
-    if last > limit and not late:
-        late = ("push", "push_slow")
-        r["evidence"].append(f"Push finished at {local(last)}; normal limit was {local(limit)}")
+    # 2 and 3. PROCESS, then DELIVER
+    size = None
+    for stage, word in (("process", "Processing"), ("deliver", "Delivery")):
+        mine, ok = [e for e in es if e["stage"] == stage], first_ok(es, stage)
+        limit = t + timedelta(minutes=r[stage + "_max_min"])
+        if not ok:
+            if mine and mine[-1]["event"] == "error":
+                if now <= limit and stage == "deliver":
+                    return running()  # the delivery service tries again
+                return end(f, "failed", stage, error_cause(mine[-1]["message"], "deliver_error") if stage == "deliver" else "process_error",
+                           f"{word} error at {local(mine[-1]['t'])}: {mine[-1]['message']}")
+            if now <= limit:
+                return running()
+            usual = f"This step usually takes {r[stage + '_usual_min']} min"
+            if mine:
+                return end(f, "failed", stage, stage + "_stuck", f"{word} started at {local(mine[0]['t'])} and has not finished. {usual}")
+            return end(f, "failed", stage, stage + "_not_started", f"Ready since {local(t)}, but {word.lower()} has not started. {usual}")
+        if stage == "deliver" and None not in (ok["bytes"], size) and ok["bytes"] != size:
+            return end(f, "failed", stage, "size_mismatch", f"Sent {ok['bytes']} of {size} bytes")
+        took = (ok["t"] - t).total_seconds() / 60
+        t, size = ok["t"], ok["bytes"]
+        done(stage, t)
+        if stage == "process":
+            f["delivered_as"] = ok["file"]
+        if t > limit and not late:
+            late = (stage, stage + "_slow")
+            f["stages"][stage]["state"] = "late"
+            f["evidence"].append(f"{word} took {took:.0f} min. It usually takes {r[stage + '_usual_min']} min")
     if late:
-        r["stages"][late[0]]["state"] = "late"
-        r.update(status="late", stage=late[0], cause=late[1])
-        r["evidence"].append("The file has now reached the destination")
+        f.update(status="late", stage=late[0], cause=late[1])
+        f["evidence"].append("The file has now reached the destination")
     else:
-        r["status"] = "on_time"
-    return r
+        f["status"] = "on_time"
+    return f
+
+
+def group(files):
+    """Turns files into problems. Many files with the same fault are shown once, with one common cause."""
+    bad, problems = [f for f in files if f["status"] in PROBLEMS], []
+
+    def take(members, cause, scope):
+        for f in members:
+            bad.remove(f)
+        first = members[0]
+        many = len(members) > 1
+        sources = list(dict.fromkeys(f["source"] for f in members))
+        same = lambda key, other: first[key] if len({f[key] for f in members}) == 1 else other
+        ev = list(first["evidence"])
+        if many:
+            if scope == "source":
+                total = sum(f["source"] == first["source"] for f in files)
+                fine = [s for s in dict.fromkeys(f["source"] for f in files) if s != first["source"]
+                        and any(f["source"] == s and f["stages"][first["stage"]]["state"] == "ok" for f in files)]
+                ev = [f"{len(members)} of {total} files from {first['source']} have the same problem"]
+                if fine:
+                    ev.append(f"The same step worked today for {', '.join(fine)}")
+            else:
+                ev = [f"{len(members)} files from {len(sources)} different sources stopped at the same step"]
+            ev.append(f"Example, {first['file']}: {first['evidence'][0]}")
+        problems.append({"id": f"{scope}:{sources[0]}:{cause}" if many else first["type"], "scope": scope if many else "file",
+                         "status": first["status"], "stage": first["stage"], "cause": cause, "source": sources[0] if len(sources) == 1 else "Several sources",
+                         "sources": sources, "owner": same("owner", "the source teams"), "destination": same("destination", "several destinations"),
+                         "files": [f["file"] for f in members], "evidence": ev})
+
+    across = defaultdict(list)
+    for f in bad:
+        across[SERVICE_CAUSES.get(f["cause"]) or (f["cause"] if f["status"] == "unknown" else None)].append(f)
+    for cause, fs in across.items():
+        if cause and len(fs) >= GROUP_SIZE and len({f["source"] for f in fs}) > 1:
+            take(fs, cause, "service")
+    one = defaultdict(list)
+    for f in bad:
+        one[(f["source"], f["stage"], f["cause"])].append(f)
+    for (_, _, cause), fs in one.items():
+        for members in [fs] if len(fs) >= GROUP_SIZE else [[f] for f in fs]:
+            take(members, cause, "source")
+    problems.sort(key=lambda p: (-len(p["files"]), PROBLEMS.index(p["status"])))
+    return problems

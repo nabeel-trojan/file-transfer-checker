@@ -1,0 +1,20 @@
+# Demo only: Elastic without a login, reachable from this computer only.
+# In the office, point tracker/config.json at the real Elastic instead.
+name: file-transfer-demo
+
+services:
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:9.6.0
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      xpack.ml.enabled: "false"            # paid feature, not used, saves memory
+      ingest.geoip.downloader.enabled: "false"
+      cluster.routing.allocation.disk.threshold_enabled: "false"
+      ES_JAVA_OPTS: -Xms512m -Xmx512m
+    mem_limit: 1400m
+    ports: ["127.0.0.1:9200:9200"]
+    volumes: ["es-data:/usr/share/elasticsearch/data"]
+
+volumes:
+  es-data:

@@ -11,3 +11,6 @@ venv/
 .idea/
 .vscode/
 .DS_Store
+
+# Tracker output: AI texts already written
+tracker/output/

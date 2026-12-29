@@ -1,31 +1,20 @@
 {
   "utc_offset_hours": 4,
-  "log_max_age_min": 30,
-  "live": {"check_every_sec": 300, "webhook_url": ""},
-  "data_source": "fake",
-  "s3": {"bucket": "CHANGE-ME", "inbound_prefix": "inbound/", "outbound_prefix": "outbound/", "region": "me-central-1", "endpoint_url": ""},
+  "port": 8080,
+  "check_every_sec": 60,
+  "history_days": 42,
+  "webhook_url": "",
   "elastic": {
-    "url": "https://CHANGE-ME:9200", "index": "CHANGE-ME", "ca_file": "",
-    "fields": {"time": "@timestamp", "stage": "stage", "event": "event", "file": "file", "message": "message", "bytes": "bytes"},
-    "stage_values": {"fetch": "fetch", "process": "process", "push": "push"},
+    "url": "http://localhost:9200", "index": "file-transfer-events", "ca_file": "",
+    "fields": {"time": "@timestamp", "uuid": "uuid", "source": "source", "destination": "destination",
+               "file": "file", "stage": "stage", "event": "event", "message": "message", "bytes": "bytes"},
+    "stage_values": {"pull": "pull", "process": "process", "deliver": "deliver"},
     "event_values": {"start": "start", "success": "success", "error": "error"}
   },
-  "ollama": {
-    "url": "http://localhost:11434",
-    "model": "gpt-oss:20b",
-    "num_ctx": 8192,
-    "timeout_sec": 120
+  "ollama": {"url": "http://localhost:11434", "model": "qwen3.5:9b", "num_ctx": 4096, "timeout_sec": 180},
+  "owners": {
+    "Payroll": "HR Systems", "Bank": "Treasury", "Warehouse": "Logistics IT",
+    "Store sales": "Retail IT", "Web orders": "E-commerce", "Suppliers": "Procurement"
   },
-  "files": [
-    {"id": "payroll", "source": "Payroll", "owner": "HR Systems", "destination": "Bank gateway", "input": "PAY_{date}.csv", "outputs": ["PAYROLL_{date}.xml"], "days": [0,1,2,3,4,5,6], "due": "06:00", "grace_min": 15, "min_kb": 50, "process_max_min": 20, "push_max_min": 15},
-    {"id": "payroll_adj", "source": "Payroll", "owner": "HR Systems", "destination": "Bank gateway", "input": "PAYADJ_{date}.csv", "outputs": ["PAYADJ_{date}.xml"], "days": [0,1,2,3,4,5,6], "due": "06:30", "grace_min": 15, "min_kb": 5, "process_max_min": 20, "push_max_min": 15},
-    {"id": "bank_stmt", "source": "Bank", "owner": "Treasury", "destination": "Finance ledger", "input": "STMT_{date}.txt", "outputs": ["STMT_{date}.txt"], "days": [0,1,2,3,4,5,6], "due": "07:00", "grace_min": 20, "min_kb": 20, "process_max_min": 15, "push_max_min": 15},
-    {"id": "fx_rates", "source": "Bank", "owner": "Treasury", "destination": "Finance ledger", "input": "FXRATES_{date}.csv", "outputs": ["FXRATES_{date}.csv"], "days": [0,1,2,3,4,5,6], "due": "08:00", "grace_min": 10, "min_kb": 2, "process_max_min": 10, "push_max_min": 10},
-    {"id": "store_sales", "source": "Store sales", "owner": "Retail IT", "destination": "Data warehouse", "input": "SALES_{date}.zip", "outputs": ["SALES_{date}_01.csv", "SALES_{date}_02.csv", "SALES_{date}_03.csv"], "days": [0,1,2,3,4,5,6], "due": "05:30", "grace_min": 30, "min_kb": 500, "process_max_min": 40, "push_max_min": 30},
-    {"id": "web_orders", "source": "Web orders", "owner": "E-commerce", "destination": "Warehouse system", "input": "ORDERS_{date}.json", "outputs": ["ORDERS_{date}.csv"], "days": [0,1,2,3,4,5,6], "due": "08:30", "grace_min": 10, "min_kb": 30, "process_max_min": 15, "push_max_min": 15},
-    {"id": "stock", "source": "Warehouse", "owner": "Logistics IT", "destination": "Web shop", "input": "STOCK_{date}.csv", "outputs": ["STOCK_{date}.csv"], "days": [0,1,2,3,4,5,6], "due": "07:30", "grace_min": 15, "min_kb": 100, "process_max_min": 20, "push_max_min": 15},
-    {"id": "shipments", "source": "Warehouse", "owner": "Logistics IT", "destination": "Customer portal", "input": "SHIP_{date}.csv", "outputs": ["SHIPMENTS_{date}.json"], "days": [0,1,2,3,4,5,6], "due": "09:00", "grace_min": 15, "min_kb": 20, "process_max_min": 20, "push_max_min": 15},
-    {"id": "supplier_price", "source": "Suppliers", "owner": "Procurement", "destination": "Purchasing", "input": "PRICES_{date}.xlsx", "outputs": ["PRICES_{date}.csv"], "days": [0,1,2,3,4,5,6], "due": "09:30", "grace_min": 30, "min_kb": 40, "process_max_min": 20, "push_max_min": 20},
-    {"id": "supplier_inv", "source": "Suppliers", "owner": "Procurement", "destination": "Accounts payable", "input": "INVOICES_{date}.zip", "outputs": ["INVOICES_{date}.csv"], "days": [0,1,2,3,4,5,6], "due": "14:00", "grace_min": 30, "min_kb": 60, "process_max_min": 30, "push_max_min": 20}
-  ]
+  "overrides": {}
 }
